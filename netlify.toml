@@ -1,0 +1,6 @@
+[build]
+  publish = "."
+  # js/config.js no está en el repo: se genera con las variables de entorno de Netlify
+  # (Site configuration → Environment variables: SUPABASE_URL y SUPABASE_ANON_KEY).
+  command = "node scripts/write-config.mjs"
+  functions = "functions"
