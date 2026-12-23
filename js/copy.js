@@ -157,6 +157,8 @@ export const COPY = {
   sendTaunt: 'Enviar',
   stormLabel: 'Nube de provocaciones. Toca una frase para enviarla.',
   stormHint: 'Toca una frase y lánzale el rayo.',
+  soundOn: 'Activar el sonido',
+  soundOff: 'Silenciar el sonido',
   tauntSent: '¡Rayo enviado!',
 
   // Alertas

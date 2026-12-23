@@ -3,7 +3,7 @@
 // - Stale-while-revalidate para archivos propios.
 // - Nunca se cachean peticiones a Supabase ni al CDN de supabase-js:
 //   todo lo que no es del mismo origen va directo a la red.
-const CACHE = 'tym-v10';
+const CACHE = 'tym-v11';
 
 const SHELL = [
   './',
@@ -40,6 +40,7 @@ const SHELL = [
   './js/duel.js',
   './js/dashboard.js',
   './js/messages.js',
+  './js/storm.js',
   './js/push.js',
   './js/push-config.js',
   './icons/icon.svg',

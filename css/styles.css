@@ -489,110 +489,58 @@ button.hist__cell:disabled { cursor: not-allowed; }
 .chat__send:disabled { opacity: 0.4; cursor: not-allowed; }
 
 /* ---------- Nube de provocaciones ----------
-   Excepción deliberada al estilo plano: la nube es la pieza "divertida" de la app.
-   Colores sólidos por capas (sin gradientes); el rayo es amarillo. */
-.storm {
-  --cloud: #6b5ccf;
-  --cloud-2: #7c6fd6;
-  --cloud-flash: #9488e6;
-  --bolt: #ffd447;
-  position: relative;
-  padding-top: 30px;
-  user-select: none; -webkit-user-select: none;
+   Escena de píxeles dibujada en js/storm.js. Va de lado a lado de la tarjeta y
+   se deshace arriba y abajo sobre su fondo; el menú usa los colores de la app. */
+.storm { position: relative; user-select: none; -webkit-user-select: none; }
+.storm__scene {
+  display: flex; justify-content: center; overflow: hidden;
+  height: 232px; margin: -14px -20px 0;   /* anula el relleno de .card */
+  pointer-events: none;
 }
-.storm__cloud { position: relative; }
-.storm__puff {
-  position: absolute; border-radius: 50%; background: var(--cloud);
-  transition: background-color 90ms ease;
-}
-.storm__puff--1 { width: 34%; aspect-ratio: 1; left: 8%;  top: -26px; background: var(--cloud-2); }
-.storm__puff--2 { width: 42%; aspect-ratio: 1; left: 30%; top: -34px; }
-.storm__puff--3 { width: 30%; aspect-ratio: 1; right: 7%; top: -20px; background: var(--cloud-2); }
-.storm__body {
-  position: relative; overflow: hidden;
-  background: var(--cloud); border-radius: 40px;
-  padding: 22px 14px 24px;
-  transition: background-color 90ms ease;
-}
-.storm__flash {
-  position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none;
-}
-.storm.is-flash .storm__flash     { animation: storm-flash 600ms ease-out; }
-.storm.is-flash-big .storm__flash { animation: storm-flash-big 650ms ease-out; }
-.storm.is-flash-big .storm__body,
-.storm.is-flash-big .storm__puff  { background: var(--cloud-flash); }
+.storm__canvas { flex: none; height: 232px; image-rendering: pixelated; }
+.storm.is-shaking .storm__scene { animation: storm-shake 300ms steps(4); }
 
-.storm__grid {
-  position: relative;
-  display: grid; grid-template-columns: 1fr 1fr; gap: 14px 10px;
-  align-items: center; justify-items: center;
-  min-height: 150px;
+.storm__sound {
+  position: absolute; top: -44px; right: -10px; width: 44px; height: 44px; padding: 0;
+  display: grid; place-items: center;
+  border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer;
 }
+.storm__sound:hover { color: var(--accent-dark); }
+.storm__sound:focus-visible { outline: 3px solid var(--accent); outline-offset: -4px; }
+
+.storm__menu { position: relative; display: grid; gap: 2px; margin-top: -2px; }
 .storm__phrase {
-  min-height: 48px; max-width: 100%;
-  padding: 8px 14px;
-  border: 0; border-radius: 22px;
-  background: #f7f6f2; color: #1f1d2b;
-  font: 800 14px/1.25 var(--font); text-align: center;
+  position: relative; width: 100%; min-height: 46px; padding: 8px 14px 8px 38px;
+  border: 0; border-radius: var(--radius); background: none; color: var(--text);
+  font: 800 16px/1.25 var(--font); text-align: left;
   cursor: pointer; touch-action: manipulation;
-  animation: storm-float 4s ease-in-out infinite;
   transition: background-color var(--ease), color var(--ease), opacity var(--ease);
 }
-.storm__phrase:nth-child(2) { margin-top: 18px; }
-.storm__phrase:nth-child(3) { margin-top: -10px; }
-.storm__phrase:hover:not(:disabled) { background: #fff3c4; }
-.storm__phrase:active:not(:disabled) { background: var(--bolt); }
-.storm__phrase:focus-visible { outline: 3px solid var(--bolt); outline-offset: 2px; }
+/* Cursor ▶ escalonado, del mismo tamaño de píxel que la escena */
+.storm__phrase::before {
+  content: ""; position: absolute; left: 14px; top: 50%; width: 12px; height: 21px; margin-top: -10.5px;
+  background: var(--me-fill); opacity: 0;
+  clip-path: polygon(0 0, 3px 0, 3px 3px, 6px 3px, 6px 6px, 9px 6px, 9px 9px, 12px 9px, 12px 12px, 9px 12px, 9px 15px, 6px 15px, 6px 18px, 3px 18px, 3px 21px, 0 21px);
+}
+.storm__phrase.is-current { background: var(--accent-soft); color: var(--accent-dark); }
+.storm__phrase.is-current::before { opacity: 1; }
+.storm__phrase:active:not(:disabled) { background: var(--accent-soft-hover); }
+.storm__phrase:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
 .storm__phrase:disabled { cursor: not-allowed; }
 .storm.is-off .storm__phrase { opacity: 0.5; }
-.storm.is-truce { --cloud: #3f8f6b; --cloud-2: #4fa27c; --cloud-flash: #6cbf98; --bolt: #ffe9a8; }
-.storm.is-truce .storm__rain, .storm.is-truce .storm__bolt { display: none; }
-.storm__phrase.is-swapping { pointer-events: none; }
 
-.storm__text {
-  display: inline-block;
-  transition: opacity 320ms ease, transform 320ms cubic-bezier(.2,.8,.3,1.2), filter 320ms ease;
-}
-.storm__text.is-out    { opacity: 0; transform: scale(0.6) translateY(6px); filter: blur(4px); }
-.storm__text.is-launch { opacity: 0; transform: translateY(-40px) scale(0.8) rotate(-4deg); filter: blur(2px); }
-.storm__text.is-pre    { opacity: 0; transform: scale(1.25) translateY(-6px); filter: blur(4px); transition: none; }
-.storm__text.is-zap    { color: #8a6a00; }
+.storm__text { display: inline-block; transition: opacity 260ms ease, transform 260ms ease; }
+.storm__text.is-out    { opacity: 0; transform: translateX(-6px); }
+.storm__text.is-launch { opacity: 0; transform: translateY(-28px); }
+.storm__text.is-pre    { opacity: 0; transform: translateX(8px); transition: none; }
 
-.storm__rain {
-  position: relative; height: 52px; margin: -4px 10% 0; overflow: hidden; pointer-events: none;
+@keyframes storm-shake {
+  25% { transform: translate(-4px, 4px); }
+  50% { transform: translate(4px, -4px); }
+  75% { transform: translate(-4px, 0); }
 }
-.storm__drop {
-  position: absolute; top: -14px; width: 2px; height: 12px; border-radius: 2px;
-  background: #a99ff0; opacity: 0.8;
-  animation: storm-rain 0.9s linear infinite;
-}
-.storm__bolt {
-  position: absolute; top: -6px; width: 28px; height: 56px; fill: var(--bolt);
-  opacity: 0; transform: translateX(-50%);
-}
-.storm__bolt--small { width: 16px; height: 32px; }
-.storm__bolt.is-on { animation: storm-bolt 600ms ease-out; }
-
-@keyframes storm-float {
-  0%, 100% { transform: translateY(0) rotate(-0.6deg); }
-  50%      { transform: translateY(-7px) rotate(0.6deg); }
-}
-@keyframes storm-rain {
-  from { transform: translateY(0); }
-  to   { transform: translateY(64px); }
-}
-@keyframes storm-flash {
-  0% { opacity: 0; } 8% { opacity: 0.35; } 18% { opacity: 0; } 28% { opacity: 0.2; } 100% { opacity: 0; }
-}
-@keyframes storm-flash-big {
-  0% { opacity: 0; } 6% { opacity: 0.55; } 20% { opacity: 0.05; } 30% { opacity: 0.35; } 100% { opacity: 0; }
-}
-@keyframes storm-bolt {
-  0% { opacity: 0; } 6% { opacity: 1; } 20% { opacity: 0.2; } 30% { opacity: 1; } 100% { opacity: 0; }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .storm__rain { display: none; }
+  .storm.is-shaking .storm__scene { animation: none; }
 }
 
 /* ---------- Avisos push ---------- */
