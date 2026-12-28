@@ -51,10 +51,11 @@ function daySeparator(date) {
 const clock = new Intl.DateTimeFormat('es', { hour: 'numeric', minute: '2-digit' });
 
 /**
- * Crea la nube y el chat. `allowText`: muestra la caja para escribir frases propias.
- * Devuelve { el, setMessages, addMessage, tick, setTruce, setEnabled, destroy }.
+ * Crea la nube y el chat, a toda la altura de su pestaña. `head`: con quién hablo.
+ * `allowText`: muestra la caja para escribir frases propias.
+ * Devuelve { el, setMessages, addMessage, lastFrom, tick, setTruce, setEnabled, destroy }.
  */
-export function createFeed({ duelId, myId, names, onSent, allowText = false }) {
+export function createFeed({ duelId, myId, names, head, onSent, allowText = false }) {
   let messages = [];          // de la más antigua a la más nueva
   let truce = false;
   let online = true;
@@ -148,25 +149,34 @@ export function createFeed({ duelId, myId, names, onSent, allowText = false }) {
     if (m.sender_id === myId) toEnd();
   }
 
-  const hint = h('p', { class: 'hint center' }, COPY.stormHint);
-  const el = h('section', { class: 'card stack feed', 'aria-labelledby': 'feed-title' },
-    h('h2', { id: 'feed-title', class: 'subtitle' }, COPY.feedTitle),
+  const hint = h('p', { class: 'hint center', hidden: true }, COPY.truceHint);
+  const el = h('section', { class: 'feed', 'aria-labelledby': 'feed-title' },
+    h('h2', { id: 'feed-title', class: 'sr-only' }, COPY.feedTitle),
+    head,
     storm.el,
     hint,
-    h('div', { class: 'chat' }, list, allowText && composer),
+    list,
+    allowText && composer,
   );
-  // Al aparecer en pantalla por primera vez, empieza en el mensaje más nuevo.
-  const firstView = new ResizeObserver(() => { if (list.clientHeight) { toEnd(); firstView.disconnect(); } });
-  firstView.observe(list);
+  // Al abrir la pestaña empieza en el mensaje más nuevo; oculta, la lista no tiene altura.
+  let shown = false;
+  const onView = new ResizeObserver(() => {
+    const now = list.clientHeight > 0;
+    if (now && !shown) toEnd();
+    shown = now;
+  });
+  onView.observe(list);
   draw();
   syncComposer();
 
   return {
     el, setMessages, addMessage, tick: draw,
+    /** Último mensaje de una persona, para saber si hay algo sin leer. */
+    lastFrom: (userId) => messages.findLast((m) => m.sender_id === userId) ?? null,
     setTruce(on) {
       truce = on;
       storm.setTruce(on);
-      hint.textContent = on ? COPY.truceHint : COPY.stormHint;
+      hint.hidden = !on;
       syncComposer();
     },
     setEnabled(on) {
@@ -174,6 +184,6 @@ export function createFeed({ duelId, myId, names, onSent, allowText = false }) {
       storm.setEnabled(on);
       syncComposer();
     },
-    destroy() { firstView.disconnect(); storm.destroy(); },
+    destroy() { onView.disconnect(); storm.destroy(); },
   };
 }

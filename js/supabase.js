@@ -1,4 +1,5 @@
-import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+// Copia propia con versión fija (cómo actualizarla: README, "Librería de Supabase").
+import { createClient } from './supabase-lib.js';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 export const isConfigured =

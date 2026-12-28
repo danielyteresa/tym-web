@@ -18,7 +18,7 @@ export function createFigurePicker({ value = null, onChange } = {}) {
         opts.forEach((o) => o.btn.setAttribute('aria-pressed', String(o.kind === kind)));
         onChange?.(kind);
       },
-    }, figure({ kind, side: 'me', state: 'curl', size: 92 }), label);
+    }, figure({ kind, state: 'curl', size: 130 }), label);
     return { kind, btn };
   });
   const el = h('div', { class: 'picker', role: 'group', 'aria-label': COPY.figureTitle }, opts.map((o) => o.btn));

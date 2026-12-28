@@ -5,17 +5,20 @@ import { h, render } from './ui.js';
 import { GOALS, GOAL_BONUS, groupEvents } from './scoring.js';
 import { LEAGUES, SHIELD_MAX } from './season.js';
 import { KUDOS } from './kudos.js';
-import { figure } from './figure.js';
+import { figure, hasAura } from './figure.js';
 import { photoUrl } from './photos.js';
 import { confetti } from './fx.js';
+
+let sheets = 0;
 
 /** `build(close)` devuelve el contenido; close(valor) cierra y resuelve. */
 export function openSheet(cls, title, build) {
   return new Promise((resolve) => {
     let value = null;
+    const id = `sheet-title-${sheets += 1}`;   // puede haber una ventana sobre otra
     const close = (v = null) => { value = v; dlg.close(); };
-    const dlg = h('dialog', { class: `dialog sheet ${cls}`, 'aria-labelledby': 'sheet-title' },
-      h('h2', { id: 'sheet-title', class: 'dialog__text' }, title), build(close));
+    const dlg = h('dialog', { class: `dialog sheet ${cls}`, 'aria-labelledby': id },
+      h('h2', { id, class: 'dialog__text' }, title), build(close));
     dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
     dlg.addEventListener('close', () => { resolve(value); dlg.remove(); });
     document.body.append(dlg);
@@ -91,20 +94,21 @@ export function dayDialog({ title, detail, photoPath, kudosText, kudosValue, can
   });
 }
 
-/** Resultado de una semana cerrada. Resuelve 'rematch', 'stake' o null. */
-export function resultDialog({ w, myId, rivalId, rivalName, figures, totals, canPropose }) {
+/** Resultado de una semana cerrada. `onShare`: abre la imagen para compartir. Resuelve 'rematch', 'stake' o null. */
+export function resultDialog({ w, myId, rivalId, rivalName, figures, totals, canPropose, onShare }) {
   const mine = w.stats[myId]; const theirs = w.stats[rivalId];
   const won = w.winner === myId;
   const lost = w.winner === rivalId;
   const title = w.truce ? COPY.resultTruce : won ? COPY.resultWon : lost ? COPY.resultLost(rivalName)
     : w.tie ? COPY.resultTie : COPY.resultNone;
   const side = lost ? 'rival' : 'me';
+  const shown = totals[side === 'me' ? myId : rivalId];
   if (won) setTimeout(() => confetti(60, document.querySelector('.sheet--result') || document.body), 250);
   return openSheet('sheet--result', title, (close) => [
     h('div', { class: 'result' },
       h('div', { class: 'result__fig' }, figure({
-        kind: figures[side], side, size: 104, state: w.winner || w.tie ? 'flex' : 'rest',
-        league: totals[side === 'me' ? myId : rivalId].league,
+        kind: figures[side], size: 160, state: w.winner || w.tie ? 'flex' : 'rest',
+        league: shown.league, aura: hasAura(shown.streakShown) ? side : null,
       })),
       w.winner && h('p', { class: 'result__medal' }, '🥇'.repeat(w.medals)),
       h('p', { class: 'result__score' },
@@ -114,6 +118,7 @@ export function resultDialog({ w, myId, rivalId, rivalName, figures, totals, can
       h('p', { class: 'result__move' }, COPY.moves[w.moves[myId]](LEAGUES[totals[myId].league].name)),
     ),
     canPropose && lost && btn('btn--me btn--block', COPY.rematchAsk, () => close('rematch')),
+    onShare && btn('btn--block', COPY.poster.ask, onShare),
     canPropose && !lost && btn('btn--block', COPY.stakeAsk, () => close('stake')),
     actions(btn('btn--text', COPY.close, () => close())),
   ]);
@@ -139,45 +144,61 @@ export function pactDialog({ rematch }) {
   });
 }
 
-/** Vitrina: medallas, liga, insignias del mes y logros de un jugador (con pestañas). */
-export function trophiesDialog({ players, weeks, weekLabel }) {
-  let cur = players[0];
-  return openSheet('sheet--trophies', COPY.trophies, (close) => {
-    const body = h('div', { class: 'stack' });
-    const tabs = players.map((p) => h('button', {
-      class: `cal__tab cal__tab--${p.side}`, type: 'button', onclick: () => { cur = p; draw(); },
-    }, p.name));
-    function draw() {
-      tabs.forEach((t, i) => t.setAttribute('aria-pressed', String(players[i] === cur)));
-      const { totals, badges, achievements } = cur;
-      const league = LEAGUES[totals.league];
-      render(body,
-        h('div', { class: 'ladder', 'aria-label': COPY.leagueNow(league.name) }, LEAGUES.map((l, i) => h('span', {
-          class: `ladder__step ${i === totals.league ? 'is-now' : i < totals.league ? 'is-past' : ''}`,
-        }, h('span', { 'aria-hidden': 'true' }, l.emoji), h('small', null, l.name)))),
-        h('p', { class: 'hint center' }, COPY.leagueRule),
-        h('div', { class: 'tiles' },
-          tile('🥇', totals.medals, COPY.statMedals),
-          tile('🔥', totals.streakShown, COPY.statStreak),
-          tile('🛡️', `${totals.shields}/${SHIELD_MAX}`, COPY.statShields)),
-        h('p', { class: 'hint center' }, COPY.shieldRule),
-        h('h3', { class: 'subtitle' }, COPY.badgesTitle),
+/**
+ * Logros de los dos jugadores, con un selector. `league` y `more` van en sitios distintos de la
+ * pestaña; `set(players)` los actualiza sin perder a quién se está viendo.
+ */
+export function createTrophies() {
+  let players = [];
+  let side = 'me';
+  const tabs = h('div', { class: 'cal__tabs', role: 'group', 'aria-label': COPY.trophiesWho });
+  const league = h('section', { class: 'card stack', 'aria-label': COPY.leagueTitle });
+  const more = h('div', { class: 'stack' });
+
+  function draw() {
+    const { totals, badges, achievements } = players.find((p) => p.side === side);
+    render(tabs, players.map((p) => h('button', {
+      class: `cal__tab cal__tab--${p.side}`, type: 'button', 'aria-pressed': String(p.side === side),
+      onclick: () => { side = p.side; draw(); tabs.querySelector('[aria-pressed="true"]').focus(); },
+    }, p.name)));
+    render(league,
+      h('h2', { class: 'subtitle' }, COPY.leagueTitle),
+      h('div', { class: 'ladder', role: 'img', 'aria-label': COPY.leagueNow(LEAGUES[totals.league].name) }, LEAGUES.map((l, i) => h('span', {
+        class: `ladder__step ${i === totals.league ? 'is-now' : i < totals.league ? 'is-past' : ''}`,
+      }, h('span', null, l.emoji), h('small', null, l.name)))),
+      h('p', { class: 'hint center' }, COPY.leagueRule),
+      h('div', { class: 'tiles' },
+        tile('🥇', totals.medals, COPY.statMedals),
+        tile('🔥', totals.streakShown, COPY.statStreak),
+        tile('🛡️', `${totals.shields}/${SHIELD_MAX}`, COPY.statShields)),
+      h('p', { class: 'hint center' }, COPY.shieldRule));
+    render(more,
+      h('section', { class: 'card stack' },
+        h('h2', { class: 'subtitle' }, COPY.badgesTitle),
         badges.length
           ? h('div', { class: 'badges' }, badges.map((b) => h('span', { class: 'badge' }, h('span', { class: 'badge__icon', 'aria-hidden': 'true' }, b.emoji), h('b', null, b.name), h('small', null, COPY.monthYear(b.ym)))))
-          : h('p', { class: 'muted' }, COPY.badgesEmpty),
-        h('h3', { class: 'subtitle' }, COPY.achievementsTitle),
+          : h('p', { class: 'muted' }, COPY.badgesEmpty)),
+      h('section', { class: 'card stack' },
+        h('h2', { class: 'subtitle' }, COPY.achievementsTitle),
         h('ul', { class: 'achs' }, achievements.map((a) => h('li', { class: a.done ? 'is-done' : '' },
           h('span', { class: 'achs__icon', 'aria-hidden': 'true' }, a.emoji),
           h('span', { class: 'achs__text' }, h('b', null, a.name), h('small', null, a.detail)),
-          h('span', { class: 'achs__n' }, a.done ? '✓' : `${a.count}/${a.target}`)))),
-        weeks.length > 0 && h('h3', { class: 'subtitle' }, COPY.weeksTitle),
-        weeks.length > 0 && h('ul', { class: 'lines' }, weeks.map((w) => h('li', null, h('span', null, weekLabel(w)), h('strong', null, w.text)))),
-      );
-    }
-    draw();
-    return [h('div', { class: 'cal__tabs', role: 'group', 'aria-label': COPY.calWho }, tabs), body,
-      actions(btn('btn--text', COPY.close, () => close()))];
-  });
+          h('span', { class: 'achs__n' }, a.done ? '✓' : `${a.count}/${a.target}`))))));
+  }
+
+  return { tabs, league, more, set(list) { players = list; draw(); } };
+}
+
+/** Semanas cerradas, con el resultado de la última y su imagen para compartir. */
+export function weeksCard({ weeks, onResult, onShare }) {
+  return [
+    h('h2', { class: 'subtitle' }, COPY.weeksTitle),
+    weeks.length
+      ? h('ul', { class: 'lines' }, weeks.map((w) => h('li', null, h('span', null, w.label), h('strong', null, w.text))))
+      : h('p', { class: 'muted' }, COPY.weeksEmpty),
+    onShare && btn('btn--me btn--block', COPY.poster.askWeek(weeks[0].number), onShare),
+    weeks.length > 0 && btn('btn--block', COPY.lastResult, onResult),
+  ];
 }
 
 function tile(emoji, n, label) {

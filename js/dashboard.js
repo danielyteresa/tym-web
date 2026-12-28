@@ -1,4 +1,4 @@
-// Dashboard del duelo: semana, marcador, alertas, check-in, historial, desafío y feed.
+// Dashboard del duelo, en tres pestañas: Duelo (marcador, check-in, historial), Chat y Logros.
 import { supabase } from './supabase.js';
 import { COPY } from './copy.js';
 import { todayIn, addDays, dayRange, weekStart } from './dates.js';
@@ -8,17 +8,21 @@ import { monthChallenge, monthBadges, goalWeeks, achievements } from './challeng
 import { coachPhrase, slotFor } from './coach.js';
 import { kudosEmoji } from './kudos.js';
 import { deriveAlerts } from './alerts.js';
+import { fetchAll } from './pages.js';
 import { createFeed, loadMessages } from './messages.js';
 import { topbar } from './duel.js';
 import { createPushControl } from './push.js';
+import { createTabs } from './tabs.js';
+import { face } from './rivals.js';
+import { posterFor, shareWeek } from './share.js';
 import { h, icon, ICONS, render, toast, confirmDialog, isNetworkError } from './ui.js';
-import { figure, figureKind, figureState, setFigureState } from './figure.js';
+import { figure, figureKind, figureState, hasAura, setFigureState } from './figure.js';
 import { figureDialog } from './figure-picker.js';
 import { activityInfo, isSpecial, canReject } from './activities.js';
 import { activityDialog } from './activity-picker.js';
 import { PAUSES, REST, SICK, isPause, pauseInfo, pauseCheck, sickLeft } from './pauses.js';
 import { calendarDialog } from './calendar.js';
-import { breakdownDialog, goalButtons, goalDialog, dayDialog, kudosButtons, resultDialog, pactDialog, trophiesDialog } from './week-ui.js';
+import { breakdownDialog, goalButtons, goalDialog, dayDialog, kudosButtons, resultDialog, pactDialog, createTrophies, weeksCard } from './week-ui.js';
 import { pickPhoto, shrinkPhoto, savePhoto, removePhoto, dropFile } from './photos.js';
 import { confetti, popPoints } from './fx.js';
 
@@ -28,7 +32,7 @@ export function hide() {
   if (cleanup) { cleanup(); cleanup = null; }
 }
 
-export async function show(root, { duel, myId, account, onLost, onEnded }) {
+export async function show(root, { duel, myId, account, rivals, onLost, onEnded }) {
   hide();
   cleanup = () => { alive = false; };   // por si se sale durante la carga inicial
 
@@ -37,7 +41,7 @@ export async function show(root, { duel, myId, account, onLost, onEnded }) {
 
   let today = todayIn(tz);
   let profiles = {};
-  let checkins = [];            // [{ user_id, day, activity, created_at, rejected_at, photo_path }]
+  let checkins = [];            // [{ user_id, day, activity, created_at, rejected_at, photo_path, mark_id }]
   let goals = [];               // [{ user_id, week_start, goal }]
   let pacts = [];               // [{ week_start, requested_by, rematch, stake, accepted_at }]
   let kudos = [];               // [{ from_user, day, kind }]
@@ -52,7 +56,7 @@ export async function show(root, { duel, myId, account, onLost, onEnded }) {
   // ---------- Esqueleto ----------
   const start = duel.league_start || duel.start_date;   // primer día de la temporada
   const rivalName = () => profiles[rivalId]?.display_name || COPY.rival;
-  const accountCtx = { ...account, duel, rivalName };
+  const accountCtx = Object.assign(account, { duel, rivalName });
 
   const weekEl = h('section', { class: 'week', 'aria-label': 'Semana' });
   const pactEl = h('section', { class: 'pact-slot' });
@@ -65,26 +69,29 @@ export async function show(root, { duel, myId, account, onLost, onEnded }) {
   const offlineEl = h('p', { class: 'offline-note', hidden: true }, icon(ICONS.wifiOff, 18), COPY.offline);
   const mainBtn = h('button', { class: 'checkin', type: 'button', onclick: () => tapDay(todayIn(tz)) });
   const photoBtn = h('button', { class: 'photo-btn', type: 'button', hidden: true, onclick: () => tapPhoto() }, icon(ICONS.camera, 28));
+  const chatHead = h('div', { class: 'who' });
+  const weeksEl = h('section', { class: 'card stack' });
+  const trophies = createTrophies();
   const historyEl = h('section', { class: 'card history', 'aria-labelledby': 'hist-title' });
 
   render(root, h('div', { class: 'stack stack--lg' },
     topbar(accountCtx),
+    rivals.el,
     h('p', { class: 'muted center' }, COPY.loading),
   ));
+  rivals.restoreScroll();
 
   // ---------- Datos ----------
   /** Todo lo que define el duelo: check-ins, metas, pactos y felicitaciones. */
   async function fetchGame() {
-    const get = async (table, cols) => {
-      const { data, error } = await supabase.from(table).select(cols).eq('duel_id', duel.id);
-      if (error) throw error;
-      return data;
-    };
+    // El orden es la clave de cada tabla: así las páginas no repiten ni saltan filas.
+    const get = (table, cols, ...order) => fetchAll(() => order.reduce((q, k) => q.order(k),
+      supabase.from(table).select(cols, { count: 'exact' }).eq('duel_id', duel.id)));
     const [c, g, p, k] = await Promise.all([
-      get('checkins', 'user_id, day, activity, created_at, rejected_at, photo_path'),
-      get('weekly_goals', 'user_id, week_start, goal'),
-      get('week_pacts', 'week_start, requested_by, rematch, stake, accepted_at'),
-      get('kudos', 'from_user, day, kind'),
+      get('checkins', 'user_id, day, activity, created_at, rejected_at, photo_path, mark_id', 'day', 'user_id'),
+      get('weekly_goals', 'user_id, week_start, goal', 'week_start', 'user_id'),
+      get('week_pacts', 'week_start, requested_by, rematch, stake, accepted_at', 'week_start'),
+      get('kudos', 'from_user, day, kind', 'day', 'from_user'),
     ]);
     return { c, g, p, k };
   }
@@ -130,6 +137,7 @@ export async function show(root, { duel, myId, account, onLost, onEnded }) {
       const newWeek = weekStart(today) !== weekStart(todayIn(tz));
       today = todayIn(tz);
       feed.setMessages(m);
+      drawUnread();
       recompute(null);
       if (newWeek) showResult(true);
     } catch (err) {
@@ -144,6 +152,8 @@ export async function show(root, { duel, myId, account, onLost, onEnded }) {
     const state = (id) => computeToday({ checkins: checkins.filter((c) => c.user_id === id), startDate: duel.start_date, today });
     todayMe = state(myId);
     todayRival = state(rivalId);
+
+    rivals.setLive({ id: duel.id, diff: season.current[myId].points - season.current[rivalId].points, rivalToday: todayRival.checkedToday });
 
     const alerts = currentAlerts(prevWk);
     for (const a of alerts.filter((x) => x.ephemeral)) {
@@ -165,7 +175,8 @@ export async function show(root, { duel, myId, account, onLost, onEnded }) {
     drawButton();
     drawCheer();
     drawHistory();
-    drawChallenge();
+    drawChatHead();
+    drawTrophies();
     feed.setTruce(todayRival.pauseToday === SICK);
   }
 
@@ -183,14 +194,13 @@ export async function show(root, { duel, myId, account, onLost, onEnded }) {
   function drawWeek() {
     const { totals } = season;
     const pact = weekPact();
-    const last = season.weeks.at(-1);
     render(weekEl,
       h('div', { class: 'week__row' },
         h('div', null,
           h('h1', { class: 'week__title' }, COPY.weekTitle(season.number)),
           h('p', { class: 'week__left' }, COPY.daysLeft(season.daysLeft))),
         h('button', {
-          class: 'week__medals', type: 'button', onclick: openTrophies,
+          class: 'week__medals', type: 'button', onclick: () => tabs.show('logros'),
           'aria-label': COPY.medalsLabel(totals[myId].medals, totals[rivalId].medals),
         },
           h('span', { 'aria-hidden': 'true' }, '🥇'),
@@ -199,7 +209,6 @@ export async function show(root, { duel, myId, account, onLost, onEnded }) {
       season.truce && h('p', { class: 'week__tag' }, COPY.weekTruce),
       season.rematch && h('p', { class: 'week__tag week__tag--hot' }, COPY.weekRematch),
       pact?.accepted_at && pact.stake && h('p', { class: 'week__tag' }, COPY.weekStake(COPY.pactStake(pact.stake))),
-      last && h('button', { class: 'link', type: 'button', onclick: () => showResult(false) }, COPY.lastResult),
     );
   }
 
@@ -267,8 +276,19 @@ export async function show(root, { duel, myId, account, onLost, onEnded }) {
       w, myId, rivalId, rivalName: rivalName(), totals: season.totals,
       figures: { me: profiles[myId]?.figure, rival: profiles[rivalId]?.figure },
       canPropose: !weekPact(),
+      onShare: sharer(w),
     });
     if (r && alive) proposePact(r === 'rematch');
+  }
+
+  /** Abre la imagen de una semana, o null si no hay nada que compartir. */
+  function sharer(w) {
+    if (!posterFor(w, myId, rivalId)) return null;
+    const person = (id, name) => ({ name, kind: profiles[id]?.figure, league: season.totals[id].league });
+    return () => shareWeek({
+      w, myId, rivalId,
+      people: { me: person(myId, profiles[myId]?.display_name || COPY.you), rival: person(rivalId, rivalName()) },
+    });
   }
 
   // ---------- Meta ----------
@@ -294,16 +314,17 @@ export async function show(root, { duel, myId, account, onLost, onEnded }) {
 
   // Personajes: se reutilizan entre renders para que el cambio de animación sea suave.
   const figs = {};
-  function figureFor(side, profile, todayState, league) {
+  function figureFor(side, profile, todayState, league, streak) {
     const kind = figureKind(profile?.figure);
     const state = figureState(todayState);
-    const key = `${kind}-${league}`;
+    const aura = hasAura(streak) ? side : null;
+    const key = `${kind}-${league}-${aura}`;
     const cached = figs[side];
     if (cached && cached.key === key) {
       setFigureState(cached.el, state);
       return cached.el;
     }
-    const el = figure({ kind, side, state, size: 112, league });
+    const el = figure({ kind, state, size: 142, league, aura });
     figs[side] = { key, el };
     return el;
   }
@@ -320,7 +341,7 @@ export async function show(root, { duel, myId, account, onLost, onEnded }) {
     const wk = season.current[id];
     const { league, streakShown } = season.totals[id];
     const name = side === 'me' ? COPY.you : rivalName();
-    const fig = figureFor(side, profiles[id], state, league);
+    const fig = figureFor(side, profiles[id], state, league, streakShown);
     const dots = h('span', { class: 'dots', 'aria-hidden': 'true' },
       Array.from({ length: wk.needed }, (_, i) => h('i', { class: i < wk.trained ? 'is-on' : '' })));
     const goalText = wk.goalMet ? COPY.goalDone : COPY.goalShort(wk.trained, wk.needed);
@@ -329,18 +350,21 @@ export async function show(root, { duel, myId, account, onLost, onEnded }) {
         ? h('button', { class: 'score__fig', type: 'button', 'aria-label': COPY.figureChange, title: COPY.figureChange, onclick: pickFigure }, fig)
         : h('div', { class: 'score__fig' }, fig),
       h('span', { class: 'score__name' }, name),
-      h('span', { class: 'score__league' }, h('span', { 'aria-hidden': 'true' }, LEAGUES[league].emoji), ` ${LEAGUES[league].name}`),
       h('button', {
         class: 'score__points', type: 'button', 'aria-label': `${wk.points} ${COPY.points}. ${COPY.pointsOpen(name)}`,
         onclick: () => breakdownDialog({ name: side === 'me' ? (profiles[myId]?.display_name || COPY.you) : name, wk }),
       },
         h('span', { class: 'score__num' }, String(wk.points)),
-        h('span', { class: 'score__unit' }, COPY.points)),
+        h('span', { class: 'score__unit' }, COPY.pointsLong)),
       side === 'me'
         ? h('button', { class: 'score__goal', type: 'button', title: COPY.goalChange, 'aria-label': `${goalText}. ${COPY.goalChange}`, onclick: changeGoal }, dots, goalText)
         : h('p', { class: 'score__goal' }, dots, goalText),
-      h('p', { class: 'score__today' }, icon(ICONS.flame, 14), ` ${COPY.streakLabel} ${COPY.streakWeeks(streakShown)}`),
-      h('p', { class: `score__today ${state.checkedToday ? 'is-yes' : ''}` },
+      h('p', { class: 'score__today' },
+        `${LEAGUES[league].name} · `, icon(ICONS.flame, 14),
+        h('span', { 'aria-hidden': 'true' }, ` ${COPY.streakShort(streakShown)}`),
+        h('span', { class: 'sr-only' }, `${COPY.streakLabel} ${COPY.streakWeeks(streakShown)}`)),
+      // La pausa se escribe; si entrenó, ya lo dicen el personaje, el botón y la fila de rivales.
+      h('p', { class: state.pauseToday ? 'score__today' : 'sr-only' },
         `${COPY.todayLabel}: ${state.pauseToday
           ? `${pauseInfo(state.pauseToday).emoji} ${COPY.pauseTodayLabel[state.pauseToday]}`
           : (state.checkedToday ? COPY.yes : COPY.no)}`),
@@ -501,7 +525,8 @@ export async function show(root, { duel, myId, account, onLost, onEnded }) {
   function historyRow(side, userId, days) {
     const name = side === 'me' ? COPY.you : (profiles[userId]?.display_name || COPY.rival);
     return h('div', { class: `hist__row hist__row--${side}` },
-      h('span', { class: 'hist__name' }, name), ...days.map((d) => historyCell(side, userId, d)));
+      h('span', { class: 'hist__name' }, name),   // ocupa su propia línea: los días miden 44 px
+      ...days.map((d) => historyCell(side, userId, d)));
   }
 
   function drawHistory() {
@@ -513,7 +538,7 @@ export async function show(root, { duel, myId, account, onLost, onEnded }) {
         h('h2', { id: 'hist-title', class: 'subtitle' }, COPY.historyTitle),
         h('button', { class: 'btn btn--sm hist__month', type: 'button', onclick: openCalendar }, COPY.calOpen)),
       h('div', { class: 'hist' },
-        h('div', { class: 'hist__row hist__row--head' }, h('span', { class: 'hist__name' }), ...head),
+        h('div', { class: 'hist__row' }, ...head),
         historyRow('me', myId, days),
         historyRow('rival', rivalId, days),
       ),
@@ -529,9 +554,7 @@ export async function show(root, { duel, myId, account, onLost, onEnded }) {
     const c = monthChallenge({ ym, ...challengeInput(myId) });
     const r = monthChallenge({ ym, ...challengeInput(rivalId) });
     render(challengeEl,
-      h('div', { class: 'hist__top' },
-        h('h2', { id: 'ch-title', class: 'subtitle' }, COPY.challengeOf(COPY.months[Number(ym.slice(5)) - 1])),
-        h('button', { class: 'btn btn--sm hist__month', type: 'button', onclick: openTrophies }, COPY.trophies)),
+      h('h2', { id: 'ch-title', class: 'subtitle' }, COPY.challengeOf(COPY.months[Number(ym.slice(5)) - 1])),
       h('div', { class: 'challenge__main' },
         h('span', { class: `challenge__badge ${c.done ? 'is-done' : ''}`, 'aria-hidden': 'true' }, c.emoji),
         h('div', { class: 'challenge__info' },
@@ -541,19 +564,40 @@ export async function show(root, { duel, myId, account, onLost, onEnded }) {
           h('p', { class: 'hint' }, `${COPY.challengeRival(COPY.you, c.count, c.target)} · ${COPY.challengeRival(rivalName(), r.count, r.target)}`))));
   }
 
-  function openTrophies() {
+  /** Con quién hablo y cómo va el duelo, encima del chat. */
+  function drawChatHead() {
+    render(chatHead,
+      face(profiles[rivalId]?.figure, { size: 'face--sm' }),
+      h('p', null, h('b', null, rivalName()), h('small', null, COPY.lead(season.current[myId].points - season.current[rivalId].points))));
+  }
+
+  /** Punto en la pestaña del chat si mi rival escribió después de lo último que vi en este dispositivo. */
+  function drawUnread() {
+    const key = `tym-seen-${duel.id}`;
+    const last = feed.lastFrom(rivalId);
+    if (last && tabs.current === 'chat' && document.visibilityState === 'visible') localStorage.setItem(key, last.created_at);
+    tabs.setDot('chat', !!last && tabs.current !== 'chat' && last.created_at > (localStorage.getItem(key) || ''));
+  }
+
+  /** La pestaña de logros solo se dibuja cuando se ve. */
+  function drawTrophies() {
+    if (tabs.current !== 'logros') return;
     const view = (side, id, name) => ({
       side, name, totals: season.totals[id],
       badges: monthBadges({ ...challengeInput(id), today }),
       achievements: achievements({ userId: id, checkins, kudos, totals: season.totals[id] }),
     });
-    trophiesDialog({
-      players: [view('me', myId, COPY.you), view('rival', rivalId, rivalName())],
+    trophies.set([view('me', myId, COPY.you), view('rival', rivalId, rivalName())]);
+    drawChallenge();
+    render(weeksEl, ...weeksCard({
       weeks: season.weeks.slice(-12).reverse().map((w) => ({
-        ...w, text: `${w.winner === myId ? '🥇 ' : ''}${w.stats[myId].points} – ${w.stats[rivalId].points}${w.winner === rivalId ? ' 🥇' : ''}`,
+        number: w.number,
+        label: `${COPY.weekTitle(w.number)}${w.truce ? ' 🤒' : ''}${w.medals > 1 ? ' ×2' : ''}`,
+        text: `${w.winner === myId ? '🥇 ' : ''}${w.stats[myId].points} – ${w.stats[rivalId].points}${w.winner === rivalId ? ' 🥇' : ''}`,
       })),
-      weekLabel: (w) => `${COPY.weekTitle(w.number)}${w.truce ? ' 🤒' : ''}${w.medals > 1 ? ' ×2' : ''}`,
-    });
+      onResult: () => showResult(false),
+      onShare: sharer(season.weeks.at(-1)),
+    }));
   }
 
   function mine() {
@@ -626,11 +670,11 @@ export async function show(root, { duel, myId, account, onLost, onEnded }) {
       const blob = await shrinkPhoto(file);
       await savePhoto({ duelId: duel.id, userId: myId, day, blob, oldPath: findCheckin(myId, day)?.photo_path });
     }, { day_closed: COPY.dayClosed, generic: COPY.photoError });
-    if (ok) toast(COPY.photoSaved);
+    if (ok) toast(COPY.photoSaved(rivalName()));
   }
 
   // ---------- Check-in ----------
-  /** Marca o desmarca un día de la semana en curso (hoy incluido). */
+  /** Marca o desmarca un día de la semana en curso (hoy incluido), en todos mis duelos a la vez. */
   async function markDay(day) {
     if (pending || !navigator.onLine) return;
     if (todayIn(tz) !== today) { await refreshAll(); return; }
@@ -640,9 +684,11 @@ export async function show(root, { duel, myId, account, onLost, onEnded }) {
     if (existing?.rejected_at) { toast(COPY.rejectedLocked); return; }
 
     let activity = null;
+    const linked = rivals.linked(duel.id, existing?.mark_id);
     if (existing) {
       // El detalle del día ya pidió "Desmarcar"; solo se confirma otra vez si se pierde una foto.
-      const ok = !existing.photo_path || await confirmDialog({ text: COPY.confirmUncheck(dayLabel(day)), yes: COPY.confirmYes, no: COPY.confirmNo });
+      const photo = existing.photo_path || linked.some((c) => c.photo_path);
+      const ok = !photo || await confirmDialog({ text: COPY.confirmUncheck(dayLabel(day)), yes: COPY.confirmYes, no: COPY.confirmNo });
       if (!ok) return;
     } else {
       const comeback = findCheckin(myId, addDays(day, -1))?.activity === SICK;
@@ -666,22 +712,17 @@ export async function show(root, { duel, myId, account, onLost, onEnded }) {
     const gained = season.current[myId].points - prevWk.points;
 
     let failed = null;
+    let marked = 0;      // en cuántos duelos quedó
+    let photos = [];     // archivos que se quedaron sin día
     try {
-      if (has) {
-        const { data, error } = await supabase.from('checkins').delete()
-          .match({ duel_id: duel.id, user_id: myId, day }).select();
-        if (error) failed = error;
-        else if (!data.length) failed = { message: 'day_over' };
-      } else if (isPause(activity)) {
-        // Las pausas pasan por el servidor, que valida los límites y deja el aviso en el
-        // chat, sin push: los únicos avisos automáticos son los dos del día.
-        const { error } = await supabase.rpc('mark_pause', { p_duel: duel.id, p_day: day, p_kind: activity });
-        if (error) failed = error;
-      } else {
-        const { error } = await supabase.from('checkins')
-          .insert({ duel_id: duel.id, user_id: myId, day, activity });
-        if (error && error.code !== '23505') failed = error;   // 23505: ya estaba marcado
-      }
+      // El servidor valida la fecha y los límites de cada duelo. Las pausas dejan un aviso en
+      // el chat, sin push: los únicos avisos automáticos son los dos del día.
+      const { data, error } = has
+        ? await supabase.rpc('unmark_day', { p_duel: duel.id, p_day: day })
+        : await supabase.rpc('mark_day', { p_duel: duel.id, p_day: day, p_activity: activity });
+      if (error) failed = error;
+      else if (has) photos = data ?? [];
+      else marked = data;
     } catch (err) {
       failed = err;
     }
@@ -693,13 +734,16 @@ export async function show(root, { duel, myId, account, onLost, onEnded }) {
       const net = isNetworkError(failed);
       const reason = String(failed.message || '');
       toast(net ? COPY.networkError
-        : reason in COPY.pauseReasons ? COPY.pauseError(reason)
+        : isPause(activity) && reason in COPY.pauseReasons ? COPY.pauseError(reason)
         : (day === today ? COPY.dayOver : COPY.dayClosed));
       if (!net) await refreshAll();
     } else {
       drawButton();
       drawHistory();
-      if (has && existing.photo_path) dropFile(existing.photo_path);
+      photos.forEach(dropFile);
+      const total = has ? linked.length + 1 : marked;
+      if (total > 1) toast(has ? COPY.unmarkedAll(total) : COPY.markedAll(total));
+      rivals.refresh();
       if (!has && !isPause(activity)) {
         popPoints(scoreEl.querySelector('.score__col--me .score__num'), gained);
         confetti(season.current[myId].goalMet && !prevWk.goalMet ? 70 : 30);
@@ -745,6 +789,7 @@ export async function show(root, { duel, myId, account, onLost, onEnded }) {
   const feed = createFeed({
     duelId: duel.id,
     myId,
+    head: chatHead,
     // Texto libre: solo si el servidor lo permite en este duelo (los creados con código).
     allowText: duel.free_text === true,
     names: { get rival() { return profiles[rivalId]?.display_name || COPY.rival; } },
@@ -764,8 +809,9 @@ export async function show(root, { duel, myId, account, onLost, onEnded }) {
   if (!alive) { feed.destroy(); return; }
   const askFigure = profiles[myId] && profiles[myId].figure == null;
 
-  render(root, h('div', { class: 'stack stack--lg' },
+  const duelPanel = h('div', { class: 'panel' },
     topbar(accountCtx),
+    rivals.el,
     weekEl,
     pactEl,
     goalEl,
@@ -775,11 +821,28 @@ export async function show(root, { duel, myId, account, onLost, onEnded }) {
     h('div', { class: 'checkin-wrap' }, h('div', { class: 'checkin-row' }, mainBtn, photoBtn), offlineEl),
     cheerEl,
     historyEl,
-    challengeEl,
-    feed.el,
     createPushControl(),
-  ));
+  );
+  const chatPanel = h('div', { class: 'panel panel--chat' }, feed.el);
+  const trophyPanel = h('div', { class: 'panel' },
+    h('h1', { class: 'week__title' }, COPY.tabs.logros), trophies.tabs, trophies.league, challengeEl, weeksEl, trophies.more);
+  const tabs = createTabs({
+    label: COPY.tabs.label,
+    tabs: [
+      { key: 'duelo', text: COPY.tabs.duelo, icon: ICONS.duel, panel: duelPanel },
+      { key: 'chat', text: COPY.tabs.chat, icon: ICONS.chat, panel: chatPanel, dotLabel: COPY.tabs.unread },
+      { key: 'logros', text: COPY.tabs.logros, icon: ICONS.trophy, panel: trophyPanel },
+    ],
+    onShow: (key) => {
+      if (key === 'duelo') rivals.restoreScroll();
+      if (key === 'logros') drawTrophies();
+      drawUnread();
+    },
+  });
+  render(root, h('div', { class: 'duel' }, tabs.el, duelPanel, chatPanel, trophyPanel));
+  rivals.restoreScroll();
   recompute(null);
+  drawUnread();
 
   // Jugadores que ya tenían perfil antes de los personajes: se les pide elegir una vez.
   if (askFigure && 'figure' in profiles[myId] && !localStorage.getItem('tym-figure-asked')) {
@@ -817,7 +880,7 @@ export async function show(root, { duel, myId, account, onLost, onEnded }) {
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'weekly_goals', filter: `duel_id=eq.${duel.id}` }, scheduleRefresh)
     .on('postgres_changes',
       { event: 'INSERT', schema: 'public', table: 'messages', filter: `duel_id=eq.${duel.id}` },
-      (payload) => feed.addMessage(payload.new))
+      (payload) => { feed.addMessage(payload.new); drawUnread(); })
     .subscribe();
 
   // ---------- Cambio de día, visibilidad y conexión ----------

@@ -1,11 +1,29 @@
 // Router simple por estado:
-//   sin sesión → login · sin perfil → onboarding · sin duelo → emparejamiento
-//   duelo 'waiting' → sala de espera · duelo 'active' → dashboard
+//   enlace para recuperar la cuenta → contraseña nueva
+//   sin sesión → login · sin perfil → onboarding · sin duelos → invitar o usar un código
+//   solo invitaciones sin aceptar → sala de espera · algún duelo activo → dashboard
+// Con varios duelos, la fila de rivales (js/rivals.js) elige cuál se ve.
 import { COPY } from './copy.js';
 import './theme.js';   // aplica el tema guardado antes de dibujar
 import { h, render, toast, isNetworkError } from './ui.js';
+import { catchInvite, forgetInvite, pendingInvite } from './invite.js';
 
 const root = document.getElementById('app');
+const LAST_DUEL = 'tym-duel';   // último duelo visto en este dispositivo
+const RECOVERY = 'tym-recovery';   // falta poner la contraseña nueva (sobrevive a una recarga)
+
+// Lo que trae la dirección se lee antes de cargar supabase-js, que la limpia.
+let notice = null;   // error de un enlace del correo, para la pantalla de entrada
+{
+  const link = new URLSearchParams(location.hash.slice(1));
+  if (link.get('type') === 'recovery' && link.has('access_token')) sessionStorage.setItem(RECOVERY, '1');
+  if (link.has('error_code') || link.has('error')) {
+    notice = link.get('error_code') === 'otp_expired' ? COPY.authErrors.link_expired : COPY.authErrors.generic;
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+}
+catchInvite();
+window.addEventListener('hashchange', () => { if (catchInvite() && game) openInvite(); });
 
 if ('serviceWorker' in navigator) {
   // Cuando una versión nueva toma el control, recargar una vez para no mezclar
@@ -43,20 +61,23 @@ function showOffline() {
 }
 
 let mods = null;
+let game = null;      // { user, duels, rivals, screen: { id, status, account } | null }
 let routing = 0;
 
 async function boot() {
-  // supabase-js viene del CDN: si no hay red, el import falla y mostramos el aviso offline.
+  // Sin red no hay nada que mostrar: los datos viven en el servidor.
+  if (!navigator.onLine) { showOffline(); return; }
   try {
-    const [sb, auth, onboarding, duel, dashboard, push] = await Promise.all([
+    const [sb, auth, onboarding, duel, dashboard, push, rivals] = await Promise.all([
       import('./supabase.js'),
       import('./auth.js'),
       import('./onboarding.js'),
       import('./duel.js'),
       import('./dashboard.js'),
       import('./push.js'),
+      import('./rivals.js'),
     ]);
-    mods = { sb, auth, onboarding, duel, dashboard, push };
+    mods = { sb, auth, onboarding, duel, dashboard, push, rivals };
   } catch {
     showOffline();
     return;
@@ -73,6 +94,12 @@ async function boot() {
   let lastUid;
   supabase.auth.onAuthStateChange((event, session) => {
     const uid = session?.user?.id ?? null;
+    if (event === 'PASSWORD_RECOVERY' && !sessionStorage.getItem(RECOVERY)) {
+      sessionStorage.setItem(RECOVERY, '1');
+      lastUid = uid;
+      setTimeout(route, 0);
+      return;
+    }
     if (event === 'INITIAL_SESSION' || uid !== lastUid) {
       lastUid = uid;
       setTimeout(route, 0);   // fuera del callback para no bloquear el cliente de auth
@@ -85,17 +112,24 @@ function teardown() {
   mods.dashboard.hide();
 }
 
-async function logout() {
+/** Fin de la sesión actual: también se apaga la fila de rivales. */
+function endSession() {
   teardown();
+  game?.rivals.destroy();
+  game = null;
+}
+
+async function logout() {
+  endSession();
   await mods.push.forgetDevice();   // este dispositivo deja de recibir avisos de esta cuenta
   await mods.sb.supabase.auth.signOut();
 }
 
 /** La cuenta ya no existe en el servidor: limpia este dispositivo y vuelve al inicio. */
 async function accountDeleted() {
-  teardown();
+  endSession();
   await mods.push.forgetDevice();
-  Object.keys(localStorage).filter((k) => k.startsWith('tym-result-')).forEach((k) => localStorage.removeItem(k));
+  Object.keys(localStorage).filter((k) => /^tym-(result|seen)-/.test(k) || k === LAST_DUEL).forEach((k) => localStorage.removeItem(k));
   await mods.sb.supabase.auth.signOut({ scope: 'local' });
 }
 
@@ -103,13 +137,25 @@ async function route() {
   const id = ++routing;
   const stale = () => id !== routing;
   const { supabase } = mods.sb;
-  teardown();
+  endSession();
 
   try {
-    const { data: { session } } = await supabase.auth.getSession();
+    const { data: { session }, error: sErr } = await supabase.auth.getSession();
     if (stale()) return;
     if (!session) {
-      mods.auth.show(root);
+      if (sErr && isNetworkError(sErr)) throw sErr;   // sin red no se pudo renovar: la sesión sigue ahí
+      if (sessionStorage.getItem(RECOVERY)) {
+        sessionStorage.removeItem(RECOVERY);
+        history.replaceState(null, '', location.pathname + location.search);
+        notice ||= COPY.authErrors.link_expired;
+      }
+      mods.auth.show(root, { error: notice, info: pendingInvite() && COPY.invitedNotice });
+      notice = null;
+      return;
+    }
+    if (notice) { toast(notice, 6000); notice = null; }
+    if (sessionStorage.getItem(RECOVERY)) {
+      mods.auth.showNewPassword(root, { onDone: () => { sessionStorage.removeItem(RECOVERY); route(); } });
       return;
     }
     const user = session.user;
@@ -125,9 +171,12 @@ async function route() {
       return;
     }
 
-    const duel = await mods.duel.loadMyDuel(user.id);
+    const duels = await mods.duel.loadMyDuels(user.id);
     if (stale()) return;
-    goToDuel(duel, user, profile);
+    game = { user, duels, figure: profile.figure, screen: null };
+    game.rivals = mods.rivals.createRivals({ myId: user.id, onSelect: showDuels, onChange: reloadDuels });
+    // La invitación se abre antes que el duelo, para que no choque con el resultado de la semana.
+    await openInvite(showDuels);
   } catch (err) {
     if (stale()) return;
     if (isNetworkError(err)) showOffline();
@@ -135,25 +184,80 @@ async function route() {
   }
 }
 
-function goToDuel(duel, user, profile) {
+/** Ofrece el duelo del enlace con el que se abrió la app, si hay uno. `draw` pinta lo que va detrás. */
+async function openInvite(draw = () => {}) {
+  const g = game;
+  const code = pendingInvite();
+  let from = null;
+  let failed = null;
+  if (code) {
+    try { from = await mods.rivals.previewInvite(code); } catch (err) { failed = err; }
+    if (g !== game) return;
+    if (!failed || !isNetworkError(failed)) forgetInvite();   // sin red se vuelve a ofrecer al abrir
+  }
+  const answer = from && mods.rivals.acceptDialog(code, from);
+  draw();
+  if (failed) toast(mods.rivals.duelError(failed), 6000);
+  const duel = await answer;
+  if (!duel || g !== game) return;
+  await reloadDuels(duel.id);
+  toast(COPY.rivals.joined);
+}
+
+/** Vuelve a leer mis duelos: se aceptó, canceló o terminó alguno. */
+async function reloadDuels(preferId) {
+  const g = game;
+  if (!g) return;
+  try {
+    const duels = await mods.duel.loadMyDuels(g.user.id);
+    if (g !== game) return;
+    g.duels = duels;
+    showDuels(preferId);
+  } catch (err) {
+    if (g === game && preferId) toast(isNetworkError(err) ? COPY.networkError : COPY.duelErrors.generic);
+  }
+}
+
+/** Un duelo dejó de existir: se quita sin esperar al servidor. */
+function forgetDuel(id) {
+  if (!game) return;
+  if (game.screen) game.screen.account.busy = false;   // ya terminó: se puede cambiar de pantalla
+  game.duels = game.duels.filter((d) => d.id !== id);
+  showDuels();
+}
+
+/** Muestra el duelo pedido o, si no, el que ya se ve, el último visto o el primero. */
+function showDuels(preferId) {
+  const { user, duels, rivals, screen } = game;
+  if (screen?.account.busy && duels.every((d) => d.id !== screen.id)) return;   // lo estoy cerrando yo: ya avisará
+  const active = duels.filter((d) => d.status === 'active');
+  const waiting = duels.filter((d) => d.status === 'waiting');
+  const find = (list, id) => id && list.find((d) => d.id === id);
+  const next = find(active, preferId) || find(active, screen?.id) || find(active, localStorage.getItem(LAST_DUEL)) || active[0]
+    || find(waiting, screen?.id) || waiting[0] || null;
+
+  if (screen?.status === 'active' && !find(active, screen.id)) {
+    document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+    toast(COPY.duelEnded, 6000);   // si salí yo, js/account.js pone su propio texto enseguida
+  }
+  if (next?.status === 'active') localStorage.setItem(LAST_DUEL, next.id);
+  rivals.set(duels, next?.id ?? null);
+  if (screen && screen.id === (next?.id ?? null) && screen.status === (next?.status ?? null)) return;
+
   teardown();
-  const account = { myId: user.id, duel: null, onLogout: logout, onLeft: () => goToDuel(null, user, profile), onDeleted: accountDeleted };
-  if (!duel) {
-    mods.duel.showMatchmaking(root, { account, onDuel: (d) => goToDuel(d, user, profile) });
-  } else if (duel.status === 'waiting') {
-    mods.duel.showWaiting(root, {
-      duel, account,
-      onActive: (d) => goToDuel(d, user, profile),
-      onCancelled: () => goToDuel(null, user, profile),
-    });
+  const account = {
+    myId: user.id, duel: null, duelIds: rivals.duelIds,
+    onLogout: logout, onLeft: () => forgetDuel(next.id), onDeleted: accountDeleted,
+  };
+  game.screen = { id: next?.id ?? null, status: next?.status ?? null, account };
+  if (!next) {
+    mods.duel.showMatchmaking(root, { kind: game.figure, account, onChange: reloadDuels });
+  } else if (next.status === 'waiting') {
+    mods.duel.showWaiting(root, { duel: next, rivals, account, onChange: reloadDuels });
   } else {
     mods.dashboard.show(root, {
-      duel, myId: user.id, account,
-      onEnded: () => {
-        document.querySelectorAll('dialog[open]').forEach((d) => d.close());
-        goToDuel(null, user, profile);
-        toast(COPY.duelEnded, 6000);
-      },
+      duel: next, myId: user.id, account, rivals,
+      onEnded: () => forgetDuel(next.id),
       onLost: (err) => (isNetworkError(err) ? showOffline() : showMessage(COPY.networkError, null, route)),
     });
   }

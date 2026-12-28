@@ -1,9 +1,8 @@
 // Service worker de Tym.
 // - Precache del app shell (versión en el nombre del cache).
 // - Stale-while-revalidate para archivos propios.
-// - Nunca se cachean peticiones a Supabase ni al CDN de supabase-js:
-//   todo lo que no es del mismo origen va directo a la red.
-const CACHE = 'tym-v11';
+// - Nunca se cachean peticiones a Supabase: todo lo que no es del mismo origen va directo a la red.
+const CACHE = 'tym-v14';
 
 const SHELL = [
   './',
@@ -13,6 +12,9 @@ const SHELL = [
   './js/app.js',
   './js/config.js',
   './js/supabase.js',
+  './js/supabase-lib.js',
+  './js/pages.js',
+  './js/invite.js',
   './js/dates.js',
   './js/scoring.js',
   './js/alerts.js',
@@ -35,9 +37,13 @@ const SHELL = [
   './js/theme.js',
   './fonts/nunito-latin-wght-normal.woff2',
   './js/ui.js',
+  './js/tabs.js',
+  './js/share.js',
   './js/auth.js',
   './js/onboarding.js',
   './js/duel.js',
+  './js/rivals.js',
+  './js/standings.js',
   './js/dashboard.js',
   './js/messages.js',
   './js/storm.js',
@@ -70,7 +76,7 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin) return;   // Supabase, CDN, Google: red directa
+  if (url.origin !== self.location.origin) return;   // Supabase, Google: red directa
 
   // Navegaciones: servir el shell (index.html) para que la app cargue offline.
   const key = req.mode === 'navigate' ? './index.html' : req;

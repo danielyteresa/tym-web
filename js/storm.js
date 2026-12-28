@@ -252,14 +252,8 @@ export function createStorm({ onPick }) {
     const btn = h('button', { class: 'storm__phrase', type: 'button' }, text);
     const slot = { btn, text, key: null, busy: false };
     btn.addEventListener('click', () => pick(slot));
-    btn.addEventListener('pointerenter', () => setCursor(slot));
-    btn.addEventListener('focus', () => setCursor(slot));
     return slot;
   });
-
-  function setCursor(slot) {
-    slots.forEach((s) => s.btn.classList.toggle('is-current', s === slot));
-  }
 
   function setKey(slot, key) {
     if (slot.key) showing.delete(slot.key);
@@ -295,7 +289,6 @@ export function createStorm({ onPick }) {
     if (!enabled || slot.busy || !slot.key) return;
     slot.busy = true;
     slot.btn.disabled = true;
-    setCursor(slot);
     scene.strike();
     if (sound && !truce) zap();
     if (!truce) {
@@ -318,7 +311,6 @@ export function createStorm({ onPick }) {
   }, scene.el, soundBtn, h('div', { class: 'storm__menu' }, slots.map((s) => s.btn)));
 
   slots.forEach((s) => setKey(s, nextKey()));
-  setCursor(slots[0]);
   const rotation = setInterval(rotate, ROTATE_MS);
 
   return {

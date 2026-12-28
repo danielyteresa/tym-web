@@ -1,7 +1,7 @@
 // Celebraciones: confeti y puntos que suben. Respetan "reducir movimiento".
 import { h } from './ui.js';
 
-const COLORS = ['#e5664f', '#4e86e8', '#7a5ff0', '#ffc83d', '#4fa27c'];
+const COLORS = ['#5b3fd9', '#a48dff', '#35a7dc', '#ffc83d', '#e6deff'];
 const still = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
 export function confetti(n = 44, host = document.body) {

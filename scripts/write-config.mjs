@@ -3,6 +3,7 @@
 //   SUPABASE_URL       → Project URL de Supabase
 //   SUPABASE_ANON_KEY  → anon public key (pública por diseño; NUNCA la service role key)
 import { writeFileSync } from 'node:fs';
+import { headersFile } from './headers.mjs';
 
 const url = process.env.SUPABASE_URL;
 const key = process.env.SUPABASE_ANON_KEY;
@@ -16,4 +17,5 @@ if (/service_role/.test(Buffer.from(key.split('.')[1] || '', 'base64').toString(
 }
 writeFileSync(new URL('../js/config.js', import.meta.url),
   `export const SUPABASE_URL = ${JSON.stringify(url)};\nexport const SUPABASE_ANON_KEY = ${JSON.stringify(key)};\n`);
-console.log('js/config.js generado.');
+writeFileSync(new URL('../_headers', import.meta.url), headersFile(url));
+console.log('js/config.js y _headers generados.');

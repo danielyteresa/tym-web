@@ -1,3 +1,4 @@
 js/config.js
 .env
 node_modules/
+_headers

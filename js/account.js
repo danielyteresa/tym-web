@@ -12,7 +12,7 @@ const DELETE_WORD = 'BORRAR';
 
 /**
  * Botón de la barra superior.
- * ctx: { myId, duel (activo o null), rivalName(), onLogout(), onLeft(), onDeleted() }
+ * ctx: { myId, duel (el que se ve, o null), duelIds() (todos los activos), rivalName(), onLogout(), onLeft(), onDeleted() }
  */
 export function accountButton(ctx) {
   return h('button', {
@@ -174,16 +174,16 @@ async function block(ctx, rival, lead = null) {
 }
 
 async function deleteAccount(ctx) {
-  const duelId = ctx.duel?.id;
+  const ids = ctx.duelIds();
   const ok = await danger(ctx, {
-    title: T.deleteTitle, points: T.deletePoints(!!duelId), yes: T.deleteYes, word: DELETE_WORD,
+    title: T.deleteTitle, points: T.deletePoints(ids.length), yes: T.deleteYes, word: DELETE_WORD,
     run: async () => {
-      if (duelId) await removeOwnPhotos(duelId, ctx.myId);
+      for (const id of ids) await removeOwnPhotos(id, ctx.myId);
       return supabase.rpc('delete_my_account');
     },
   });
   if (!ok) return;
-  if (duelId) purgePhotos(duelId);
+  ids.forEach(purgePhotos);
   await ctx.onDeleted();
   toast(T.deleteDone, 6000);
 }
