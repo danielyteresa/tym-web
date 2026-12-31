@@ -23,7 +23,7 @@ import { activityDialog } from './activity-picker.js';
 import { PAUSES, REST, SICK, isPause, pauseInfo, pauseCheck, sickLeft } from './pauses.js';
 import { calendarDialog } from './calendar.js';
 import { breakdownDialog, goalButtons, goalDialog, dayDialog, photoSourceDialog, kudosButtons, resultDialog, pactDialog, createTrophies, weeksCard } from './week-ui.js';
-import { needsSourceChoice, pickPhoto, shrinkPhoto, savePhoto, removePhoto, dropFile } from './photos.js';
+import { needsSourceChoice, pickPhoto, shrinkPhoto, savePhoto, removePhoto, dropFile, preloadPhotos } from './photos.js';
 import { confetti, popPoints } from './fx.js';
 
 let cleanup = null;
@@ -529,8 +529,19 @@ export async function show(root, { duel, myId, account, rivals, onLost, onEnded 
       ...days.map((d) => historyCell(side, userId, d)));
   }
 
+  let preloaded = null;
+  /** Descarga antes de tiempo las fotos de estos días, para que salgan al instante. */
+  function preload(since) {
+    const paths = checkins.filter((c) => c.photo_path && c.day >= since).sort((a, b) => (a.day < b.day ? 1 : -1)).map((c) => c.photo_path);
+    const key = paths.join();
+    if (key === preloaded || !navigator.onLine) return;
+    preloaded = key;
+    setTimeout(() => { if (alive) preloadPhotos({ duelId: duel.id, paths, since }).catch(() => {}); }, 600);   // primero, la pantalla
+  }
+
   function drawHistory() {
     const days = dayRange(addDays(today, -6), today);
+    preload(days[0]);
     const head = days.map((d) =>
       h('span', { class: 'hist__day' }, COPY.weekdaysShort[new Date(d + 'T00:00:00Z').getUTCDay()]));
     render(historyEl,

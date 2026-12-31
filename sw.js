@@ -2,7 +2,7 @@
 // - Precache del app shell (versión en el nombre del cache).
 // - Stale-while-revalidate para archivos propios.
 // - Nunca se cachean peticiones a Supabase: todo lo que no es del mismo origen va directo a la red.
-const CACHE = 'tym-v15';
+const CACHE = 'tym-v16';
 
 const SHELL = [
   './',
@@ -68,7 +68,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== 'tym-photos').map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });

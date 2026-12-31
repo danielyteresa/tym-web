@@ -68,7 +68,7 @@ async function boot() {
   // Sin red no hay nada que mostrar: los datos viven en el servidor.
   if (!navigator.onLine) { showOffline(); return; }
   try {
-    const [sb, auth, onboarding, duel, dashboard, push, rivals] = await Promise.all([
+    const [sb, auth, onboarding, duel, dashboard, push, rivals, photos] = await Promise.all([
       import('./supabase.js'),
       import('./auth.js'),
       import('./onboarding.js'),
@@ -76,8 +76,9 @@ async function boot() {
       import('./dashboard.js'),
       import('./push.js'),
       import('./rivals.js'),
+      import('./photos.js'),
     ]);
-    mods = { sb, auth, onboarding, duel, dashboard, push, rivals };
+    mods = { sb, auth, onboarding, duel, dashboard, push, rivals, photos };
   } catch {
     showOffline();
     return;
@@ -121,6 +122,7 @@ function endSession() {
 
 async function logout() {
   endSession();
+  await mods.photos.forgetPhotos();
   await mods.push.forgetDevice();   // este dispositivo deja de recibir avisos de esta cuenta
   await mods.sb.supabase.auth.signOut();
 }
@@ -128,6 +130,7 @@ async function logout() {
 /** La cuenta ya no existe en el servidor: limpia este dispositivo y vuelve al inicio. */
 async function accountDeleted() {
   endSession();
+  await mods.photos.forgetPhotos();
   await mods.push.forgetDevice();
   Object.keys(localStorage).filter((k) => /^tym-(result|seen)-/.test(k) || k === LAST_DUEL).forEach((k) => localStorage.removeItem(k));
   await mods.sb.supabase.auth.signOut({ scope: 'local' });
@@ -144,6 +147,7 @@ async function route() {
     if (stale()) return;
     if (!session) {
       if (sErr && isNetworkError(sErr)) throw sErr;   // sin red no se pudo renovar: la sesión sigue ahí
+      mods.photos.forgetPhotos();   // también si la sesión se cerró desde otro dispositivo
       if (sessionStorage.getItem(RECOVERY)) {
         sessionStorage.removeItem(RECOVERY);
         history.replaceState(null, '', location.pathname + location.search);

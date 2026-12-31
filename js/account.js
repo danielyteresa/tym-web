@@ -1,5 +1,6 @@
 // Cuenta: privacidad, bloqueos, reportar, salir del duelo, cerrar sesión y borrar la cuenta.
 // Las reglas viven en supabase/migrations/010_account_safety.sql.
+import { forgetPhotos } from './photos.js';
 import { supabase } from './supabase.js';
 import { COPY } from './copy.js';
 import { h, icon, ICONS, render, toast, isNetworkError } from './ui.js';
@@ -200,6 +201,7 @@ async function removeOwnPhotos(duelId, userId) {
 
 /** Limpia los archivos de un duelo ya borrado. Nadie puede abrirlos desde que el duelo desaparece. */
 function purgePhotos(duelId) {
+  forgetPhotos();   // y las copias de este dispositivo
   supabase.functions.invoke('purge-photos', { body: { duel_id: duelId } }).then(() => {}, () => {});
 }
 
