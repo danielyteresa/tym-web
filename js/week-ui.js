@@ -6,7 +6,7 @@ import { GOALS, GOAL_BONUS, groupEvents } from './scoring.js';
 import { LEAGUES, SHIELD_MAX } from './season.js';
 import { KUDOS } from './kudos.js';
 import { figure, hasAura } from './figure.js';
-import { photoUrl } from './photos.js';
+import { photoUrl, pickPhoto } from './photos.js';
 import { confetti } from './fx.js';
 
 let sheets = 0;
@@ -71,17 +71,20 @@ export function kudosButtons({ value, onPick, disabled = false }) {
  * Detalle de un día marcado. Resuelve con { do: 'uncheck'|'addPhoto'|'removePhoto'|'reject' }
  * o { do: 'kudos', kind }, o null.
  */
-export function dayDialog({ title, detail, photoPath, kudosText, kudosValue, can }) {
+export function dayDialog({ title, detail, photoPath, photoNote, kudosText, kudosValue, can }) {
   return openSheet('sheet--day', title, (close) => {
-    const frame = photoPath && h('div', { class: 'photo' }, h('p', { class: 'muted' }, COPY.loading));
+    const frame = photoPath && h('div', { class: 'photo' }, h('p', null, COPY.loading));
+    // Marco de foto instantánea: la actividad y la fecha van escritas en el papel.
+    const print = frame && h('div', { class: 'pola' }, frame,
+      h('p', { class: 'pola__note' }, h('span', null, photoNote.text), h('small', null, photoNote.date)));
     if (frame) {
       photoUrl(photoPath)
         .then((src) => render(frame, h('img', { src, alt: COPY.photoAlt(title) })))
-        .catch(() => render(frame, h('p', { class: 'muted' }, COPY.photoFailed)));
+        .catch(() => render(frame, h('p', null, COPY.photoFailed)));
     }
     return [
-      h('p', { class: 'sheet__lead' }, detail),
-      frame,
+      detail && h('p', { class: 'sheet__lead' }, detail),
+      print,
       kudosText && h('p', { class: 'sheet__kudos' }, kudosText),
       can.kudos && kudosButtons({ value: kudosValue, onPick: (kind) => close({ do: 'kudos', kind }) }),
       can.addPhoto && btn('btn--block', photoPath ? COPY.photoChange : COPY.photoAdd, () => close({ do: 'addPhoto' })),
@@ -92,6 +95,15 @@ export function dayDialog({ title, detail, photoPath, kudosText, kudosValue, can
         btn('btn--text', COPY.close, () => close())),
     ];
   });
+}
+
+/** Android: cámara o galería. Resuelve con el archivo, o null. El selector se abre dentro del toque. */
+export function photoSourceDialog() {
+  return openSheet('sheet--source', COPY.photoAdd, (close) => [
+    btn('btn--me btn--block', COPY.photoTake, () => close(pickPhoto({ camera: true }))),
+    btn('btn--ghost btn--block', COPY.photoPick, () => close(pickPhoto())),
+    actions(btn('btn--text', COPY.close, () => close())),
+  ]);
 }
 
 /** Resultado de una semana cerrada. `onShare`: abre la imagen para compartir. Resuelve 'rematch', 'stake' o null. */

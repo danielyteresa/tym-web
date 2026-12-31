@@ -2,7 +2,7 @@
 // - Precache del app shell (versión en el nombre del cache).
 // - Stale-while-revalidate para archivos propios.
 // - Nunca se cachean peticiones a Supabase: todo lo que no es del mismo origen va directo a la red.
-const CACHE = 'tym-v14';
+const CACHE = 'tym-v15';
 
 const SHELL = [
   './',
@@ -33,6 +33,7 @@ const SHELL = [
   './js/kudos.js',
   './js/week-ui.js',
   './js/photos.js',
+  './js/heic.js',
   './js/fx.js',
   './js/theme.js',
   './fonts/nunito-latin-wght-normal.woff2',

@@ -357,6 +357,8 @@ button.score__goal { cursor: pointer; }
   inset: -16px calc(var(--space) * -1) calc(-12px - env(safe-area-inset-bottom));
   background: linear-gradient(transparent, var(--bg) 16px);
 }
+/* Ese fondo sobresale por abajo (más en iPhone): lo que sigue va encima para que no lo corte. */
+.checkin-wrap ~ * { position: relative; z-index: 3; }
 html:has(.checkin-wrap) { scroll-padding-bottom: calc(104px + env(safe-area-inset-bottom)); }
 body:has(.checkin-wrap) .toast { bottom: calc(100px + env(safe-area-inset-bottom)); }
 .checkin-row { display: flex; align-items: center; gap: 10px; }
@@ -655,8 +657,24 @@ button.hist__cell:disabled { cursor: not-allowed; }
 .lines { list-style: none; margin: 0; padding: 0; }
 .lines li, .lines__total { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
 .lines__total { border: 0; font-size: 18px; font-weight: 900; }
-.photo { display: grid; place-items: center; min-height: 160px; border-radius: var(--radius); overflow: hidden; background: var(--bg); }
-.photo img { display: block; width: 100%; max-height: 50dvh; object-fit: contain; }
+/* Foto instantánea: papel claro en los dos temas, un poco torcida y pegada con cinta */
+.pola {
+  position: relative; width: fit-content; min-width: 224px; max-width: calc(100% - 24px); padding: 12px 12px 10px;
+  background: #fffdf8; color: #2b2838; transform: rotate(-2deg); box-shadow: 0 1px 3px rgb(31 29 43 / 0.25), 0 12px 26px rgb(31 29 43 / 0.28);
+}
+.sheet > .pola { margin: 28px auto 24px; }
+.pola::before {
+  content: ""; position: absolute; z-index: 1; top: -13px; left: 50%; width: 92px; height: 26px; margin-left: -46px;
+  background: rgb(192 177 255 / 0.82); transform: rotate(3deg);
+}
+.pola__note {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 12px; width: 0; min-width: 100%; padding: 10px 2px 0;
+  font: 600 23px/1.2 "Segoe Print", "Bradley Hand", "Noteworthy", cursive;
+}
+.pola__note small { font-size: 15px; color: #625e75; }
+.photo { display: grid; place-items: center; min-height: 160px; overflow: hidden; background: #e9e6f0; }
+.photo:has(img) { min-height: 0; }
+.photo img { display: block; width: auto; min-width: 200px; max-width: 100%; max-height: 46dvh; object-fit: cover; }
 .result { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; }
 .sheet--result .dialog__text { text-align: center; font-size: 24px; font-weight: 900; line-height: 1.2; }
 .result__fig { padding-top: 12px; }

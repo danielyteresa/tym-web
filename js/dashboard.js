@@ -22,8 +22,8 @@ import { activityInfo, isSpecial, canReject } from './activities.js';
 import { activityDialog } from './activity-picker.js';
 import { PAUSES, REST, SICK, isPause, pauseInfo, pauseCheck, sickLeft } from './pauses.js';
 import { calendarDialog } from './calendar.js';
-import { breakdownDialog, goalButtons, goalDialog, dayDialog, kudosButtons, resultDialog, pactDialog, createTrophies, weeksCard } from './week-ui.js';
-import { pickPhoto, shrinkPhoto, savePhoto, removePhoto, dropFile } from './photos.js';
+import { breakdownDialog, goalButtons, goalDialog, dayDialog, photoSourceDialog, kudosButtons, resultDialog, pactDialog, createTrophies, weeksCard } from './week-ui.js';
+import { needsSourceChoice, pickPhoto, shrinkPhoto, savePhoto, removePhoto, dropFile } from './photos.js';
 import { confetti, popPoints } from './fx.js';
 
 let cleanup = null;
@@ -628,8 +628,9 @@ export async function show(root, { duel, myId, account, rivals, onLost, onEnded 
     const { label } = dayCell(myId, day);
     const r = await dayDialog({
       title: capital(dayLabel(day)),
-      detail: c.rejected_at ? COPY.rejectedLocked : capital(label),
+      detail: c.rejected_at ? COPY.rejectedLocked : !c.photo_path && capital(label),
       photoPath: c.photo_path,
+      photoNote: photoNote(c),
       kudosText: got && COPY.kudosReceived(rivalName(), kudosEmoji(got.kind)),
       can: { uncheck: open && !c.rejected_at, addPhoto: open && training && !c.rejected_at },
     });
@@ -645,8 +646,9 @@ export async function show(root, { duel, myId, account, rivals, onLost, onEnded 
     const recent = day >= addDays(today, -6);
     const r = await dayDialog({
       title: `${rivalName()}, ${dayLabel(day)}`,
-      detail: capital(dayCell(rivalId, day).label),
+      detail: (c.rejected_at || !c.photo_path) && capital(dayCell(rivalId, day).label),
       photoPath: c.photo_path,
+      photoNote: photoNote(c),
       kudosValue: sentKudos(day)?.kind,
       can: { kudos: recent && !c.rejected_at, reject: canReject(c) },
     });
@@ -654,6 +656,9 @@ export async function show(root, { duel, myId, account, rivals, onLost, onEnded 
     if (r.do === 'kudos') sendKudos(day, r.kind);
     if (r.do === 'reject') rejectDay(day);
   }
+
+  /** Lo que va escrito en el marco de la foto (con foto, sustituye a la línea de la actividad). */
+  const photoNote = (c) => ({ text: COPY.photoNote(c.activity, activityInfo(c.activity).label), date: COPY.photoDate(c.day) });
 
   const capital = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 
@@ -663,13 +668,13 @@ export async function show(root, { duel, myId, account, rivals, onLost, onEnded 
   }
 
   async function addPhoto(day) {
-    const file = await pickPhoto();
+    const file = await (needsSourceChoice() ? photoSourceDialog() : pickPhoto());
     if (!file || !alive) return;
     toast(COPY.photoSaving, 15000);
     const ok = await action(async () => {
       const blob = await shrinkPhoto(file);
       await savePhoto({ duelId: duel.id, userId: myId, day, blob, oldPath: findCheckin(myId, day)?.photo_path });
-    }, { day_closed: COPY.dayClosed, generic: COPY.photoError });
+    }, { ...COPY.photoErrors, day_closed: COPY.dayClosed });
     if (ok) toast(COPY.photoSaved(rivalName()));
   }
 
@@ -716,7 +721,7 @@ export async function show(root, { duel, myId, account, rivals, onLost, onEnded 
     let photos = [];     // archivos que se quedaron sin día
     try {
       // El servidor valida la fecha y los límites de cada duelo. Las pausas dejan un aviso en
-      // el chat, sin push: los únicos avisos automáticos son los dos del día.
+      // el chat, sin push.
       const { data, error } = has
         ? await supabase.rpc('unmark_day', { p_duel: duel.id, p_day: day })
         : await supabase.rpc('mark_day', { p_duel: duel.id, p_day: day, p_activity: activity });
@@ -745,6 +750,10 @@ export async function show(root, { duel, myId, account, rivals, onLost, onEnded 
       if (total > 1) toast(has ? COPY.unmarkedAll(total) : COPY.markedAll(total));
       rivals.refresh();
       if (!has && !isPause(activity)) {
+        // Aviso a mis rivales. La función comprueba el día y no lo repite si desmarco y vuelvo a marcar.
+        if (day === today && marked > 0) {
+          supabase.functions.invoke('notify-message', { body: { trained: true } }).catch(() => {});
+        }
         popPoints(scoreEl.querySelector('.score__col--me .score__num'), gained);
         confetti(season.current[myId].goalMet && !prevWk.goalMet ? 70 : 30);
       }

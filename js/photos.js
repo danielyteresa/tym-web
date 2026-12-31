@@ -2,33 +2,77 @@
 // Se reducen en el teléfono antes de subir; al volver a dibujarlas se pierden los
 // metadatos del archivo, incluida la ubicación.
 import { supabase } from './supabase.js';
+import { isHeic } from './heic.js';
 
 const BUCKET = 'workout-photos';
 const MAX_SIDE = 1080;
 
-/** Abre la cámara o la galería. Resuelve con el archivo, o null si se cancela. */
-export function pickPhoto() {
+/** En Android el selector de fotos ya no ofrece la cámara: hay que preguntar antes. En iPhone sí la ofrece. */
+export const needsSourceChoice = () => /android/i.test(navigator.userAgent);
+
+/** Abre el selector (o la cámara directamente). Resuelve con el archivo, o null si se cancela. */
+export function pickPhoto({ camera = false } = {}) {
   return new Promise((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = 'image/*';
-    input.addEventListener('change', () => resolve(input.files[0] ?? null));
-    input.addEventListener('cancel', () => resolve(null));
+    if (camera) input.setAttribute('capture', 'environment');
+    input.hidden = true;
+    const done = (file) => { input.remove(); resolve(file); };
+    input.addEventListener('change', () => done(input.files[0] ?? null));
+    input.addEventListener('cancel', () => done(null));
+    document.body.append(input);   // suelto, el navegador puede descartarlo mientras se usa la cámara
     input.click();
   });
 }
 
+/** Segunda forma de abrir una imagen: aguanta fotos que createImageBitmap rechaza. */
+async function decodeWithImg(blob) {
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    return { img, width: img.naturalWidth, height: img.naturalHeight, free: () => URL.revokeObjectURL(url) };
+  } catch (err) {
+    URL.revokeObjectURL(url);
+    throw err;
+  }
+}
+
+async function decode(blob) {
+  try {
+    const img = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+    return { img, width: img.width, height: img.height, free: () => img.close() };
+  } catch {
+    return decodeWithImg(blob);
+  }
+}
+
+/** Reduce la foto a JPEG. Falla con 'photo_unreadable', 'photo_heic' o 'photo_format'. */
 export async function shrinkPhoto(file) {
-  const img = await createImageBitmap(file, { imageOrientation: 'from-image' });
-  const k = Math.min(1, MAX_SIDE / Math.max(img.width, img.height));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(img.width * k));
-  canvas.height = Math.max(1, Math.round(img.height * k));
-  canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-  img.close();
-  return new Promise((res, rej) => {
-    canvas.toBlob((b) => (b ? res(b) : rej(new Error('bad_image'))), 'image/jpeg', 0.8);
-  });
+  let bytes;
+  // Se copia entera a memoria: las fotos que están solo en la nube fallan aquí y no a medias.
+  try { bytes = new Uint8Array(await file.arrayBuffer()); } catch { throw new Error('photo_unreadable'); }
+  if (!bytes.length) throw new Error('photo_unreadable');
+  let pic;
+  try {
+    pic = await decode(new Blob([bytes], { type: file.type }));
+  } catch {
+    throw new Error(isHeic(bytes) ? 'photo_heic' : 'photo_format');
+  }
+  try {
+    const k = Math.min(1, MAX_SIDE / Math.max(pic.width, pic.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(pic.width * k));
+    canvas.height = Math.max(1, Math.round(pic.height * k));
+    canvas.getContext('2d').drawImage(pic.img, 0, 0, canvas.width, canvas.height);
+    return await new Promise((res, rej) => {
+      canvas.toBlob((b) => (b ? res(b) : rej(new Error('photo_format'))), 'image/jpeg', 0.8);
+    });
+  } finally {
+    pic.free();
+  }
 }
 
 /** Sube la foto y la enlaza al día. Devuelve la ruta nueva. */

@@ -396,7 +396,19 @@ export const COPY = {
   photoSaved: (name) => `Foto guardada. Solo la ven tú y ${name}.`,
   photoSaving: 'Subiendo foto...',
   photoFailed: 'No se pudo cargar la foto.',
-  photoError: 'No se pudo guardar la foto. Prueba con otra.',
+  photoTake: 'Tomar foto',
+  photoPick: 'Elegir de la galería',
+  photoErrors: {
+    photo_unreadable: 'No se pudo leer esa foto. Si está solo en la nube, descárgala primero.',
+    photo_heic: 'Esa foto está en formato HEIC y el navegador no puede abrirla. Usa "Tomar foto" o elige una JPG.',
+    photo_format: 'No se pudo abrir esa imagen. Prueba con otra.',
+    generic: 'No se pudo subir la foto. Inténtalo otra vez.',
+  },
+  photoNote: (activity, label) => (activity === 'gym' ? 'Día de gym' : label),
+  photoDate: (ymd) => {
+    const day = COPY.weekdaysLong[new Date(`${ymd}T00:00:00Z`).getUTCDay()].slice(0, 3);
+    return `${day} ${Number(ymd.slice(8))} ${COPY.months[Number(ymd.slice(5, 7)) - 1].slice(0, 3).toLowerCase()}`;
+  },
   photoAlt: (t) => `Foto del entrenamiento: ${t}`,
   rejectThis: 'Rechazar esta actividad',
 
